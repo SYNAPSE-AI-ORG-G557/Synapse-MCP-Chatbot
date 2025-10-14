@@ -27,34 +27,55 @@ class AutomationRequest(BaseModel):
 
 class MCPBridge:
     def __init__(self):
-        self.mcp_process: Optional[subprocess.Popen] = None
-        self.base_url = "http://localhost:8000"  # MCP Chatbot main service
+        self.mcp_api_url = "http://localhost:8016"  # Real MCP API Server
+        self.client = httpx.AsyncClient(timeout=30.0)
     
-    async def start_mcp_chatbot(self) -> bool:
-        """Start the MCP chatbot as a subprocess"""
+    async def start_mcp_api_server(self) -> bool:
+        """Start the MCP API server as a subprocess"""
         try:
-            if self.mcp_process is None or self.mcp_process.poll() is not None:
-                # Start the MCP chatbot
-                self.mcp_process = subprocess.Popen(
-                    [sys.executable, "main.py"],
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                    cwd=os.path.dirname(__file__)
-                )
-                logger.info("MCP Chatbot started successfully")
-                return True
-        except Exception as e:
-            logger.error(f"Failed to start MCP chatbot: {e}")
+            # Check if MCP API server is already running
+            try:
+                response = await self.client.get(f"{self.mcp_api_url}/health")
+                if response.status_code == 200:
+                    logger.info("MCP API Server is already running")
+                    return True
+            except:
+                pass
+            
+            # Start the MCP API server
+            logger.info("Starting MCP API Server...")
+            subprocess.Popen(
+                [sys.executable, "mcp_api_server.py"],
+                cwd=os.path.dirname(__file__),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE
+            )
+            
+            # Wait for server to start
+            for i in range(30):  # Wait up to 30 seconds
+                try:
+                    response = await self.client.get(f"{self.mcp_api_url}/health")
+                    if response.status_code == 200:
+                        logger.info("MCP API Server started successfully")
+                        return True
+                except:
+                    await asyncio.sleep(1)
+            
+            logger.error("Failed to start MCP API Server")
             return False
-        return True
+            
+        except Exception as e:
+            logger.error(f"Failed to start MCP API server: {e}")
+            return False
     
     async def send_request_to_mcp(self, request: str, automation_type: str = "browser") -> Dict[str, Any]:
-        """Send a request to the MCP chatbot and get response"""
+        """Send a request to the real MCP API server"""
         try:
+            # Ensure MCP API server is running
+            await self.start_mcp_api_server()
+            
             # Route to appropriate MCP server based on automation type
-            if automation_type == "browser":
+            if automation_type == "browser" or "youtube" in request.lower():
                 return await self._handle_browser_request(request)
             elif automation_type == "notion":
                 return await self._handle_notion_request(request)
@@ -67,53 +88,68 @@ class MCPBridge:
             else:
                 # Auto-detect based on request content
                 return await self._auto_detect_and_handle_request(request)
+                
         except Exception as e:
-            logger.error(f"Error communicating with MCP chatbot: {e}")
+            logger.error(f"Error communicating with MCP API server: {e}")
             return {"status": "error", "message": str(e)}
     
     async def _handle_browser_request(self, request: str) -> Dict[str, Any]:
-        """Handle real browser automation requests directly"""
+        """Handle browser automation requests using real MCP server"""
         try:
-            # Parse the request to determine what browser actions to take
-            request_lower = request.lower()
-            
-            # Simple parsing logic - can be enhanced with LLM
-            if "navigate" in request_lower or "go to" in request_lower or "open" in request_lower:
-                # Extract URL from request
-                url = self._extract_url(request)
-                if url:
-                    return await self._execute_browser_action("navigate", {"url": url})
-            
-            elif "click" in request_lower:
-                # Extract click target
-                selector = self._extract_selector(request, "click")
-                if selector:
-                    return await self._execute_browser_action("click", {"selector": selector})
-            
-            elif "type" in request_lower or "enter" in request_lower:
-                # Extract text and selector
-                text = self._extract_text(request)
-                selector = self._extract_selector(request, "type")
-                if text and selector:
-                    return await self._execute_browser_action("type", {
-                        "selector": selector,
-                        "text": text
-                    })
-            
-            elif "screenshot" in request_lower:
-                return await self._execute_browser_action("screenshot", {})
-            
-            else:
-                # Default to navigation if no specific action detected
-                url = self._extract_url(request)
-                if url:
-                    return await self._execute_browser_action("navigate", {"url": url})
+            # Check if this is a YouTube request
+            if any(keyword in request.lower() for keyword in ["youtube", "play", "open youtube", "search youtube"]):
+                logger.info(f"YouTube automation request: {request}")
+                
+                # Use the YouTube automation endpoint
+                payload = {
+                    "query": request,
+                    "user_id": "synapse_user"
+                }
+                
+                response = await self.client.post(
+                    f"{self.mcp_api_url}/youtube-automation",
+                    json=payload
+                )
+                
+                if response.status_code == 200:
+                    result = response.json()
+                    return {
+                        "status": "success",
+                        "action": "youtube_automation",
+                        "message": result.get("response", "YouTube automation completed"),
+                        "browser_type": "real_mcp_browser"
+                    }
                 else:
                     return {
                         "status": "error",
-                        "message": "Could not parse browser automation request"
+                        "message": f"YouTube automation failed: {response.text}"
                     }
-        
+            
+            # Regular browser automation
+            payload = {
+                "query": request,
+                "user_id": "synapse_user"
+            }
+            
+            response = await self.client.post(
+                f"{self.mcp_api_url}/query",
+                json=payload
+            )
+            
+            if response.status_code == 200:
+                result = response.json()
+                return {
+                    "status": "success",
+                    "action": "browser_automation",
+                    "message": result.get("response", "Browser automation completed"),
+                    "browser_type": "real_mcp_browser"
+                }
+            else:
+                return {
+                    "status": "error",
+                    "message": f"Browser automation failed: {response.text}"
+                }
+                
         except Exception as e:
             logger.error(f"Error handling browser request: {e}")
             return {"status": "error", "message": str(e)}
@@ -190,66 +226,122 @@ class MCPBridge:
             return {"status": "error", "message": str(e)}
     
     async def _handle_notion_request(self, request: str) -> Dict[str, Any]:
-        """Handle Notion workspace requests"""
+        """Handle Notion requests using MCP server"""
         try:
-            # Parse Notion-specific requests
-            request_lower = request.lower()
+            payload = {
+                "query": request,
+                "user_id": "synapse_user"
+            }
             
-            if "create" in request_lower and "page" in request_lower:
-                return await self._execute_notion_action("create_page", {"title": self._extract_title(request)})
-            elif "search" in request_lower:
-                return await self._execute_notion_action("search", {"query": self._extract_search_query(request)})
-            elif "comment" in request_lower:
-                return await self._execute_notion_action("add_comment", {"comment": self._extract_comment(request)})
+            response = await self.client.post(
+                f"{self.mcp_api_url}/query",
+                json=payload
+            )
+            
+            if response.status_code == 200:
+                result = response.json()
+                return {
+                    "status": "success",
+                    "action": "notion_automation",
+                    "message": result.get("response", "Notion automation completed"),
+                    "service": "notion_mcp"
+                }
             else:
-                return await self._execute_notion_action("general", {"request": request})
+                return {
+                    "status": "error",
+                    "message": f"Notion automation failed: {response.text}"
+                }
+                
         except Exception as e:
             return {"status": "error", "message": str(e)}
     
     async def _handle_database_request(self, request: str) -> Dict[str, Any]:
-        """Handle SQLite database requests"""
+        """Handle database requests using MCP server"""
         try:
-            request_lower = request.lower()
+            payload = {
+                "query": request,
+                "user_id": "synapse_user"
+            }
             
-            if "create" in request_lower and "table" in request_lower:
-                return await self._execute_database_action("create_table", {"sql": request})
-            elif "insert" in request_lower:
-                return await self._execute_database_action("insert", {"sql": request})
-            elif "select" in request_lower or "query" in request_lower:
-                return await self._execute_database_action("query", {"sql": request})
+            response = await self.client.post(
+                f"{self.mcp_api_url}/query",
+                json=payload
+            )
+            
+            if response.status_code == 200:
+                result = response.json()
+                return {
+                    "status": "success",
+                    "action": "database_automation",
+                    "message": result.get("response", "Database automation completed"),
+                    "service": "sqlite_mcp"
+                }
             else:
-                return await self._execute_database_action("general", {"request": request})
+                return {
+                    "status": "error",
+                    "message": f"Database automation failed: {response.text}"
+                }
+                
         except Exception as e:
             return {"status": "error", "message": str(e)}
     
     async def _handle_windows_request(self, request: str) -> Dict[str, Any]:
-        """Handle Windows system requests"""
+        """Handle Windows system requests using MCP server"""
         try:
-            request_lower = request.lower()
+            payload = {
+                "query": request,
+                "user_id": "synapse_user"
+            }
             
-            if "alarm" in request_lower or "remind" in request_lower:
-                return await self._execute_windows_action("set_alarm", {"request": request})
-            elif "schedule" in request_lower:
-                return await self._execute_windows_action("schedule_task", {"request": request})
-            elif "time" in request_lower:
-                return await self._execute_windows_action("get_time", {})
+            response = await self.client.post(
+                f"{self.mcp_api_url}/query",
+                json=payload
+            )
+            
+            if response.status_code == 200:
+                result = response.json()
+                return {
+                    "status": "success",
+                    "action": "windows_automation",
+                    "message": result.get("response", "Windows automation completed"),
+                    "service": "windows_mcp"
+                }
             else:
-                return await self._execute_windows_action("general", {"request": request})
+                return {
+                    "status": "error",
+                    "message": f"Windows automation failed: {response.text}"
+                }
+                
         except Exception as e:
             return {"status": "error", "message": str(e)}
     
     async def _handle_airbnb_request(self, request: str) -> Dict[str, Any]:
-        """Handle Airbnb search requests"""
+        """Handle Airbnb search requests using MCP server"""
         try:
-            # Extract location and dates from request
-            location = self._extract_location(request)
-            dates = self._extract_dates(request)
+            payload = {
+                "query": request,
+                "user_id": "synapse_user"
+            }
             
-            return await self._execute_airbnb_action("search", {
-                "location": location,
-                "dates": dates,
-                "request": request
-            })
+            response = await self.client.post(
+                f"{self.mcp_api_url}/query",
+                json=payload
+            )
+            
+            if response.status_code == 200:
+                result = response.json()
+                return {
+                    "status": "success",
+                    "action": "airbnb_automation",
+                    "message": result.get("response", "Airbnb automation completed"),
+                    "service": "airbnb_mcp"
+                }
+            else:
+                return {
+                    "status": "error",
+                    "message": f"Airbnb automation failed: {response.text}"
+                }
+                
         except Exception as e:
             return {"status": "error", "message": str(e)}
     
@@ -502,7 +594,7 @@ async def health_check():
 async def root():
     """Root endpoint"""
     return {
-        "message": "Synapse MCP Bridge Service - Full MCP Chatbot Integration",
+        "message": "Synapse MCP Bridge Service v2.0 - Real MCP Integration",
         "version": "2.0.0",
         "endpoints": {
             "browser_automation": "/automation/real-browser",
@@ -513,15 +605,18 @@ async def root():
             "health": "/health"
         },
         "features": {
-            "real_browser": "Playwright + Puppeteer with headless=False",
-            "notion": "Notion workspace management",
-            "database": "SQLite database operations", 
-            "windows": "Windows scheduler and system integration",
-            "airbnb": "Airbnb search and booking"
-        }
+            "real_browser": "Playwright + Puppeteer via MCP",
+            "notion": "Notion workspace management via MCP",
+            "database": "SQLite database operations via MCP", 
+            "windows": "Windows scheduler and system integration via MCP",
+            "airbnb": "Airbnb search and booking via MCP",
+            "youtube_automation": "Comprehensive YouTube automation"
+        },
+        "mcp_server": "http://localhost:8016"
     }
 
 if __name__ == "__main__":
     import uvicorn
-    logger.info("Starting Synapse MCP Bridge on localhost:8001")
-    uvicorn.run(app, host="0.0.0.0", port=8001)
+    logger.info("Starting Synapse MCP Bridge v2.0 on localhost:8015")
+    logger.info("This version integrates with the real MCP API Server on port 8016")
+    uvicorn.run(app, host="0.0.0.0", port=8015)

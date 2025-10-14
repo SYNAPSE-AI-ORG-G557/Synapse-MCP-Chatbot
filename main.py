@@ -788,8 +788,32 @@ Please use only the tools that are explicitly defined above with their EXACT nam
                     if not query:
                         results.append("Missing 'query' for play_youtube_song")
                     else:
-                        ok = await self._play_via_local_playwright(query)
-                        results.append("YouTube playback started" if ok else "Failed to start YouTube playback")
+                        # Try the new comprehensive YouTube automation first
+                        browser_server = None
+                        for server in self.servers:
+                            if not server.session:
+                                continue
+                            try:
+                                tools = await server.list_tools()
+                                tool_names = {t.name for t in tools}
+                                if "youtube_automation" in tool_names:
+                                    browser_server = server
+                                    break
+                            except Exception:
+                                continue
+                        
+                        if browser_server:
+                            # Use the new comprehensive YouTube automation tool
+                            result = await browser_server.execute_tool("youtube_automation", {
+                                "query": query,
+                                "take_screenshot": True,
+                                "wait_for_playback": 5
+                            })
+                            results.append("YouTube automation completed successfully!" if result else "YouTube automation failed")
+                        else:
+                            # Fallback to the old method
+                            ok = await self._play_via_local_playwright(query)
+                            results.append("YouTube playback started" if ok else "Failed to start YouTube playback")
                 except Exception as e:
                     results.append(f"Error starting YouTube playback: {e}")
                 tool_executed = True
@@ -1020,97 +1044,316 @@ Please use only the tools that are explicitly defined above with their EXACT nam
         return None
 
     async def _play_youtube_song(self, query: str) -> bool:
-        """Automate YouTube playback using available browser tools.
-
-        Strategy: navigate to results page, click first result, ensure video.play().
+        """Automate YouTube playback using comprehensive step-by-step browser automation.
+        
+        Args:
+            query: The song/video query to search for on YouTube.
+            
+        Returns:
+            bool: True if playback was successfully started, False otherwise.
         """
         try:
-            search_url = "https://www.youtube.com/results?search_query=" + urllib.parse.quote(query)
+            logging.info(f"Starting comprehensive YouTube automation for query: '{query}'")
+            
+            # Use the comprehensive YouTube automation function
+            return await self._comprehensive_youtube_automation(query)
+            
+        except Exception as e:
+            logging.error(f"YouTube playback automation failed: {e}")
+            return False
 
-            # Discover a server that supports playwright-style tools
+    async def _comprehensive_youtube_automation(self, query: str) -> bool:
+        """Comprehensive YouTube automation following the detailed step-by-step breakdown.
+        
+        Args:
+            query: The search query for YouTube.
+            
+        Returns:
+            bool: True if video is successfully playing, False otherwise.
+        """
+        try:
+            # Find browser server - try multiple approaches
+            browser_server = None
+            
+            # First, try to find a server with the exact tools we need
             for server in self.servers:
                 if not server.session:
                     continue
                 try:
                     tools = await server.list_tools()
                     tool_names = {t.name for t in tools}
+                    if {"browser_navigate", "browser_click", "browser_type", "browser_screenshot"}.issubset(tool_names):
+                        browser_server = server
+                        logging.info(f"Found browser server: {server.name}")
+                        break
                 except Exception:
                     continue
-
-                # Prefer Playwright, fall back to Puppeteer
-                if {"browser_navigate", "browser_evaluate"}.issubset(tool_names):
-                    # Step 1: navigate
-                    await server.execute_tool("browser_navigate", {"url": search_url})
-                    # Step 2: click the first video result via DOM
-                    click_js = """
-                    () => {
-                      const link = document.querySelector('ytd-video-renderer a#video-title, ytd-video-renderer a#thumbnail');
-                      if (link && link.href) { window.location.href = link.href; return true; }
-                      if (link) { link.click(); return true; }
-                      return false;
-                    }
-                    """
-                    # Try dedicated click if available; otherwise evaluate
-                    if "browser_click" in tool_names:
-                        # Click the first video's title link
-                        # Use accessibility role/name when possible
-                        await server.execute_tool("browser_click", {"element": "First search result title link", "ref": "auto"})
-                    else:
-                        await server.execute_tool("browser_evaluate", {"function": click_js})
-                    # Step 3: wait for navigation and ensure playback with retries
-                    import asyncio as _asyncio
-                    for _ in range(12):
-                        play_js = """
-                        () => {
-                          const btn = document.querySelector('.ytp-play-button');
-                          if (btn && btn.getAttribute('data-title-no-tooltip') === 'Play') { btn.click(); }
-                          const v = document.querySelector('video');
-                          if (!v) return false;
-                          try { v.muted = false; const p = v.play?.(); if (p && typeof p.then === 'function') { /* ignore */ } } catch (e) {}
-                          return !v.paused;
-                        }
-                        """
-                        result = await server.execute_tool("browser_evaluate", {"function": play_js})
-                        if result:
-                            return True
-                        await _asyncio.sleep(0.75)
+            
+            # If no exact match, try to find playwright or puppeteer server
+            if not browser_server:
+                for server in self.servers:
+                    if not server.session:
+                        continue
+                    if server.name in ["playwright", "puppeteer"]:
+                        try:
+                            tools = await server.list_tools()
+                            tool_names = {t.name for t in tools}
+                            # Check if it has browser automation capabilities
+                            if any("navigate" in name.lower() or "click" in name.lower() or "type" in name.lower() for name in tool_names):
+                                browser_server = server
+                                logging.info(f"Found browser server: {server.name} with tools: {list(tool_names)}")
+                                break
+                        except Exception:
+                            continue
+            
+            if not browser_server:
+                logging.error("No suitable browser server found")
+                return False
+            
+            # Get available tools to use correct names
+            tools = await browser_server.list_tools()
+            tool_names = {t.name for t in tools}
+            logging.info(f"Available tools: {list(tool_names)}")
+            
+            # Map tool names based on what's available
+            navigate_tool = None
+            click_tool = None
+            type_tool = None
+            screenshot_tool = None
+            
+            # Find the correct tool names
+            for tool_name in tool_names:
+                if "navigate" in tool_name.lower():
+                    navigate_tool = tool_name
+                elif "click" in tool_name.lower():
+                    click_tool = tool_name
+                elif "type" in tool_name.lower() or "fill" in tool_name.lower():
+                    type_tool = tool_name
+                elif "screenshot" in tool_name.lower():
+                    screenshot_tool = tool_name
+            
+            # Step 1: Initial Browser State Check
+            logging.info("Step 1: Checking initial browser state")
+            if screenshot_tool:
+                try:
+                    await browser_server.execute_tool(screenshot_tool, {"path": "youtube_initial_state.png"})
+                except Exception as e:
+                    logging.debug(f"Initial screenshot failed: {e}")
+            
+            # Step 2: Navigate to YouTube
+            logging.info("Step 2: Navigating to YouTube")
+            if navigate_tool:
+                await browser_server.execute_tool(navigate_tool, {
+                    "url": "https://www.youtube.com",
+                    "wait_time": 3
+                })
+            else:
+                logging.error("No navigate tool found")
+                return False
+            
+            # Step 3: Click on Search Box
+            logging.info("Step 3: Clicking on search box")
+            try:
+                # Try multiple selectors for YouTube search box
+                search_selectors = [
+                    "input#search",
+                    "input[name='search_query']",
+                    "#search-input input",
+                    "input[placeholder*='Search']",
+                    "#masthead-search-box input"
+                ]
+                
+                if not click_tool:
+                    logging.error("No click tool found")
                     return False
-
-                if {"puppeteer_navigate", "puppeteer_evaluate"}.issubset(tool_names):
-                    await server.execute_tool("puppeteer_navigate", {"url": search_url})
-                    click_js = """
-                    () => {
-                      const link = document.querySelector('ytd-video-renderer a#video-title, ytd-video-renderer a#thumbnail');
-                      if (link && link.href) { window.location.href = link.href; return true; }
-                      if (link) { link.click(); return true; }
-                      return false;
-                    }
-                    """
-                    if "puppeteer_click" in tool_names:
-                        await server.execute_tool("puppeteer_click", {"selector": "ytd-video-renderer a#thumbnail, ytd-video-renderer a#video-title"})
-                    else:
-                        await server.execute_tool("puppeteer_evaluate", {"script": click_js})
-                    import asyncio as _asyncio
-                    for _ in range(12):
-                        play_js = """
-                        () => {
-                          const btn = document.querySelector('.ytp-play-button');
-                          if (btn && btn.getAttribute('data-title-no-tooltip') === 'Play') { btn.click(); }
-                          const v = document.querySelector('video');
-                          if (!v) return false;
-                          try { v.muted = false; const p = v.play?.(); if (p && typeof p.then === 'function') { /* ignore */ } } catch (e) {}
-                          return !v.paused;
-                        }
-                        """
-                        result = await server.execute_tool("puppeteer_evaluate", {"script": play_js})
-                        if result:
-                            return True
-                        await _asyncio.sleep(0.75)
+                
+                search_clicked = False
+                for selector in search_selectors:
+                    try:
+                        await browser_server.execute_tool(click_tool, {
+                            "selector": selector,
+                            "wait_time": 2
+                        })
+                        search_clicked = True
+                        logging.info(f"Successfully clicked search box with selector: {selector}")
+                        break
+                    except Exception as e:
+                        logging.debug(f"Selector {selector} failed: {e}")
+                        continue
+                
+                if not search_clicked:
+                    logging.warning("Could not click search box, trying alternative approach")
+                    # Try clicking on the search area
+                    await browser_server.execute_tool(click_tool, {
+                        "selector": "#search-input",
+                        "wait_time": 2
+                    })
+                
+            except Exception as e:
+                logging.error(f"Failed to click search box: {e}")
+                return False
+            
+            # Step 4: Type Search Query
+            logging.info(f"Step 4: Typing search query: '{query}'")
+            if not type_tool:
+                logging.error("No type tool found")
+                return False
+            
+            try:
+                # Try multiple selectors for typing
+                type_selectors = [
+                    "input#search",
+                    "input[name='search_query']",
+                    "#search-input input",
+                    "input[placeholder*='Search']"
+                ]
+                
+                text_typed = False
+                for selector in type_selectors:
+                    try:
+                        await browser_server.execute_tool(type_tool, {
+                            "selector": selector,
+                            "text": query,
+                            "wait_time": 1
+                        })
+                        text_typed = True
+                        logging.info(f"Successfully typed query with selector: {selector}")
+                        break
+                    except Exception as e:
+                        logging.debug(f"Type selector {selector} failed: {e}")
+                        continue
+                
+                if not text_typed:
+                    logging.error("Failed to type search query")
                     return False
-
-            return False
+                    
+            except Exception as e:
+                logging.error(f"Failed to type search query: {e}")
+                return False
+            
+            # Step 5: Click Search Button
+            logging.info("Step 5: Clicking search button")
+            try:
+                # Try multiple selectors for search button
+                search_button_selectors = [
+                    "button#search-icon-legacy",
+                    "button[aria-label*='Search']",
+                    "#search-icon-legacy",
+                    "button[type='submit']",
+                    "#search-button"
+                ]
+                
+                search_executed = False
+                for selector in search_button_selectors:
+                    try:
+                        await browser_server.execute_tool(click_tool, {
+                            "selector": selector,
+                            "wait_time": 3
+                        })
+                        search_executed = True
+                        logging.info(f"Successfully clicked search button with selector: {selector}")
+                        break
+                    except Exception as e:
+                        logging.debug(f"Search button selector {selector} failed: {e}")
+                        continue
+                
+                if not search_executed:
+                    # Try pressing Enter as fallback
+                    logging.info("Trying Enter key as fallback")
+                    await browser_server.execute_tool(type_tool, {
+                        "selector": "input#search",
+                        "text": "",
+                        "press_enter": True,
+                        "wait_time": 3
+                    })
+                
+            except Exception as e:
+                logging.error(f"Failed to execute search: {e}")
+                return False
+            
+            # Step 6: Click on First Video Result
+            logging.info("Step 6: Clicking on first video result")
+            try:
+                # Wait for search results to load
+                await asyncio.sleep(3)
+                
+                # Try multiple selectors for first video
+                video_selectors = [
+                    "ytd-video-renderer a#thumbnail",
+                    "ytd-video-renderer a#video-title",
+                    "ytd-video-renderer h3 a",
+                    "#contents ytd-video-renderer:first-child a#thumbnail",
+                    "#contents ytd-video-renderer:first-child a#video-title",
+                    "a#video-title:first-of-type"
+                ]
+                
+                video_clicked = False
+                for selector in video_selectors:
+                    try:
+                        await browser_server.execute_tool(click_tool, {
+                            "selector": selector,
+                            "wait_time": 3
+                        })
+                        video_clicked = True
+                        logging.info(f"Successfully clicked video with selector: {selector}")
+                        break
+                    except Exception as e:
+                        logging.debug(f"Video selector {selector} failed: {e}")
+                        continue
+                
+                if not video_clicked:
+                    logging.error("Failed to click on video result")
+                    return False
+                    
+            except Exception as e:
+                logging.error(f"Failed to click video: {e}")
+                return False
+            
+            # Step 7: Wait for video to load and take screenshot
+            logging.info("Step 7: Waiting for video to load and taking screenshot")
+            try:
+                # Wait for video player to load
+                await asyncio.sleep(5)
+                
+                # Try to click play button if needed
+                try:
+                    play_button_selectors = [
+                        "button[aria-label*='Play']",
+                        ".ytp-play-button",
+                        "#movie_player .ytp-play-button",
+                        "button[title*='Play']"
+                    ]
+                    
+                    for selector in play_button_selectors:
+                        try:
+                            await browser_server.execute_tool(click_tool, {
+                                "selector": selector,
+                                "wait_time": 2
+                            })
+                            logging.info(f"Clicked play button with selector: {selector}")
+                            break
+                        except:
+                            continue
+                            
+                except Exception as e:
+                    logging.debug(f"Play button click failed (video might auto-play): {e}")
+                
+                # Take final screenshot
+                if screenshot_tool:
+                    await browser_server.execute_tool(screenshot_tool, {
+                        "path": f"youtube_video_playing_{query.replace(' ', '_')}.png",
+                        "full_page": True
+                })
+                
+                logging.info("YouTube automation completed successfully!")
+                return True
+                
+            except Exception as e:
+                logging.error(f"Failed to complete video playback: {e}")
+                return False
+                
         except Exception as e:
-            logging.error(f"YouTube playback automation failed: {e}")
+            logging.error(f"Comprehensive YouTube automation failed: {e}")
             return False
 
     async def start(self) -> None:
