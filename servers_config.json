@@ -34,6 +34,14 @@
       "windowsScheduler": {
         "command": "python",
         "args": ["mcp-windows-scheduler.py"]
+      },
+      "real_browser": {
+        "command": "python",
+        "args": ["real_browser_server.py"],
+        "env": {
+          "DISPLAY": ":0",
+          "HEADLESS": "false"
+        }
       }
     }
 }
