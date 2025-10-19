@@ -3,16 +3,13 @@
       "playwright": {
         "command": "npx",
         "args": ["-y", "@playwright/mcp@latest"],
-        "env": { "DISPLAY": ":1" }
+        "env": { "DISPLAY": "${DISPLAY}" }
       },
       "airbnb": {
         "command": "npx",
         "args": ["-y", "@openbnb/mcp-server-airbnb"]
       },
-      "sqlite": {
-        "command": "uvx",
-        "args": ["mcp-server-sqlite", "--db-path", "./test.db"]
-      },
+      
       "puppeteer": {
         "command": "npx",
         "args": ["-y", "@modelcontextprotocol/server-puppeteer"]
@@ -24,7 +21,7 @@
             "@notionhq/notion-mcp-server"
         ],
         "env": {
-            "NOTION_TOKEN": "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"
+            "NOTION_TOKEN": "${NOTION_TOKEN}"
         }
       },
       "gmail": {

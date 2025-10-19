@@ -1,0 +1,80 @@
+# ===========================================
+# MCP CHATBOT PRODUCTION ENVIRONMENT
+# ===========================================
+# Copy this file to .env for production deployment
+
+# ===========================================
+# LLM API KEYS (Required for AI functionality)
+# ===========================================
+GROQ_API_KEY=your_groq_api_key_here
+GEMINI_API_KEY=your_gemini_api_key_here
+
+# ===========================================
+# NOTION INTEGRATION (Required for Notion tools)
+# ===========================================
+NOTION_TOKEN=your_notion_token_here
+
+# ===========================================
+# WEATHER API (Optional - has default key)
+# ===========================================
+WEATHER_API_KEY=your_weather_api_key_here
+
+# ===========================================
+# NEWS API (Optional - has default key)
+# ===========================================
+NEWS_API_KEY=your_news_api_key_here
+
+# ===========================================
+# SPOTIFY INTEGRATION (Optional - for music features)
+# ===========================================
+SPOTIFY_EMAIL=your_spotify_email
+SPOTIFY_PASSWORD=your_spotify_password
+
+# ===========================================
+# GOOGLE OAUTH (Required for Gmail integration)
+# ===========================================
+GOOGLE_CLIENT_ID=your_google_client_id
+GOOGLE_CLIENT_SECRET=your_google_client_secret
+
+# ===========================================
+# SERVER CONFIGURATION
+# ===========================================
+PORT=3000
+NODE_ENV=production
+
+# ===========================================
+# FRONTEND URLS (for CORS configuration)
+# ===========================================
+FRONTEND_URL=https://synapse-frontend.vercel.app
+MCP_FRONTEND_URL=https://my-app.vercel.app
+
+# ===========================================
+# DATABASE (if using persistent storage)
+# ===========================================
+DATABASE_URL=sqlite:///./test.db
+
+# ===========================================
+# SECURITY
+# ===========================================
+SESSION_SECRET=your_very_secure_session_secret_here_minimum_32_characters
+JWT_SECRET=your_very_secure_jwt_secret_here_minimum_32_characters
+
+# ===========================================
+# DEPLOYMENT CONFIGURATION
+# ===========================================
+# For Railway deployment
+RAILWAY_STATIC_URL=https://your-mcp-chatbot.railway.app
+RAILWAY_BACKEND_URL=https://your-mcp-backend.railway.app
+RAILWAY_FRONTEND_URL=https://your-mcp-frontend.railway.app
+
+# ===========================================
+# MCP SERVER CONFIGURATION
+# ===========================================
+MCP_CONFIG_PATH=/app/servers_config.json
+DISPLAY=:99
+
+# ===========================================
+# OAUTH REDIRECT URIS
+# ===========================================
+GOOGLE_REDIRECT_URI=https://your-mcp-chatbot.railway.app/oauth2callback
+GMAIL_REDIRECT_URI=https://your-mcp-chatbot.railway.app/callback
